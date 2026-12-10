@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -7,6 +7,7 @@
 </head>
 <body>
 <title>Batch Clearance Desk</title>
+<meta name="claude:search" content="A production planning tool for pharma batch clearance reports. Upload a pending order report, a batch clearance export and a graphics CSV to see pending orders by month, lines left after removing brands in graphics, and which raw or packing materials are short per brand. Lists and shortage reports download as Excel. A dark, table-heavy dashboard.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
@@ -187,7 +188,7 @@ td.bad{color:var(--bad);font-weight:600}
         <div class="collated">
           <div>
             <b>Collated shortage files</b>
-            <span class="note">PM: lines with PM clear = No (carton / foil / both). RM: lines with RM clear = No (API / excipient / both). Each brand listed once with exactly what is short.</span>
+            <span class="note">PM: lines with PM clear = No (carton / foil / both). RM: lines with RM clear = No, totalled by material. Nothing short: brands marked RM or PM not clear where no material line shows a shortage, to check in FINAMAN.</span>
           </div>
           <div class="row">
             <label class="note" for="colScope">From</label>
@@ -198,6 +199,7 @@ td.bad{color:var(--bad);font-weight:600}
             </select>
             <button id="dlPM">Download PM shortage</button>
             <button id="dlRM">Download RM shortage</button>
+            <button class="ghost" id="dlNS">Download "nothing short" report</button>
           </div>
           <span class="note" id="colNote"></span>
         </div>
@@ -839,6 +841,24 @@ async function rmCollatedWorkbook(){
   const buf = await wb.xlsx.writeBuffer();
   return { blob:new Blob([buf]), detailCount:0, summary:`${rows.length} raw materials short across ${short.length} brands` };
 }
+// Brands marked RM and/or PM not clear whose Details rows show no shortage at all: one sheet per RM/PM combination
+async function nothingShortWorkbook(){
+  const scope = $("colScope").value;
+  const src = scope === "removed" ? S.step2.removed : scope === "all" ? [...S.step2.remaining, ...S.step2.removed] : S.step2.remaining;
+  const lines = src.map(x => x.r).filter(r => (r[7] === "No" || r[8] === "No") && !shortRowsOf(r).length)
+    .sort((a,b) => String(a[5]).localeCompare(String(b[5])) || a[0] - b[0]);
+  const date = bcDate(), wb = new ExcelJS.Workbook(), counts = [];
+  const H = ["Sr. No.","Wrkord. No.","Wrkord. Dt.","Product Code","Brand (Product Name)","Wrkord. Qty","RM Cleared","PM Cleared"];
+  for (const [rm, pm] of [["No","Yes"],["Yes","No"],["No","No"]]){
+    const rows = lines.filter(r => r[7] === rm && r[8] === pm);
+    counts.push(`RM ${rm} / PM ${pm}: ${rows.length}`);
+    collatedSheet(wb, `RM ${rm} PM ${pm}`, `NOTHING SHORT — RM clear ${rm}, PM clear ${pm} — from Batch Clearance${date ? ` dated ${date}` : ""} · ${SCOPE_TXT[scope]}`,
+      `Brands: ${rows.length}   |   marked not clear, but no Raw Material or Packing Material line in the Details sheet has "Stock Shortage" > 0. Check these in FINAMAN.`,
+      H, rows.map((r,i) => [i+1, r[0], serialToDate(r[1]), r[4], r[5], r[6], r[7], r[8]]), [7,11,12,12,36,11,10,10]);
+  }
+  const buf = await wb.xlsx.writeBuffer();
+  return { blob:new Blob([buf]), detailCount:0, summary:`${lines.length} brands with nothing short (${counts.join(" · ")})` };
+}
 let downloads = null;
 async function offer(btn, noteEl, filename, src, rows, label, builder){
   if (!downloads && !STANDALONE){ noteEl.textContent = "Downloads aren't available in this view. Open the artifact in claude.ai to save files."; noteEl.className = "note bad"; return; }
@@ -868,12 +888,12 @@ $("dl2s").onclick = () => {
   const tag = `${VIEW_NAME[v]}${f ? ` RM ${f[0]} PM ${f[1]}` : ""}`;
   offer($("dl2s"), $("dl2note"), `Batch Clearance - ${tag.replace(/[()]/g, "")} ${stamp()}.xlsx`, S.B, list.map(x => x.r), tag.toUpperCase().replace(/[()]/g, ""));
 };
-for (const [btn, kind, build] of [["dlPM","PM",() => pmCollatedWorkbook()], ["dlRM","RM",() => rmCollatedWorkbook()]]){
+for (const [btn, kind, build] of [["dlPM","PM Short Collated",() => pmCollatedWorkbook()], ["dlRM","RM Short Collated",() => rmCollatedWorkbook()], ["dlNS","Not clear but nothing short",() => nothingShortWorkbook()]]){
   $(btn).onclick = () => {
     if (!S.B?.details){ $("colNote").textContent = "The batch clearance has no Details sheet, so shortages can't be collated."; $("colNote").className = "note bad"; return; }
     let summary = "";
     const scope = $("colScope").value;
-    offer($(btn), $("colNote"), `${kind} Short Collated ${SCOPE_TXT[scope].replace(/[()]/g, "")} ${stamp()}.xlsx`, S.B, [], "",
+    offer($(btn), $("colNote"), `${kind} ${SCOPE_TXT[scope].replace(/[()]/g, "")} ${stamp()}.xlsx`, S.B, [], "",
       async () => { const res = await build(); summary = res.summary; return res; })
       .then(() => { if ($("colNote").className.includes("ok")) $("colNote").textContent += ` ${summary}.`; });
   };
