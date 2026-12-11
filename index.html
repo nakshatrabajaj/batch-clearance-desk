@@ -33,7 +33,7 @@
   --ok:#5cc189; --ok-soft:#173226; --warn:#e3a54a; --warn-soft:#352812; --bad:#ec7a6e; --bad-soft:#3a1d1a; color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:14px;line-height:1.5;
-  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 48px}
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 96px}
 .wrap{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
 header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
 h1{font-family:var(--display);font-weight:700;font-size:30px;letter-spacing:.01em;margin:0;text-wrap:balance}
@@ -127,6 +127,12 @@ td.bad{color:var(--bad);font-weight:600}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion: reduce){.busy{animation:none}}
 .locked{opacity:.55}
+.tabpane{display:flex;flex-direction:column;gap:20px}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:2px;align-items:flex-start;background:var(--panel);border-top:1px solid var(--line);
+  padding:0 max(16px,env(safe-area-inset-right,0px)) env(safe-area-inset-bottom,0px) max(16px,env(safe-area-inset-left,0px));overflow-x:auto}
+.tab{border:0;border-top:3px solid transparent;border-radius:0 0 6px 6px;background:transparent;color:var(--muted);font-weight:500;padding:8px 16px 10px;white-space:nowrap}
+.tab:hover{background:var(--soft);color:var(--ink)}
+.tab.on{background:var(--accent-soft);color:var(--accent);border-top-color:var(--accent);font-weight:600}
 </style>
 
 <div class="wrap">
@@ -140,6 +146,7 @@ td.bad{color:var(--bad);font-weight:600}
     </div>
   </header>
 
+  <div id="tab-desk" class="tabpane">
   <!-- STEP 1 -->
   <section class="station" id="s1">
     <div class="st-head">
@@ -270,8 +277,44 @@ td.bad{color:var(--bad);font-weight:600}
       <p class="note" id="askNote"></p>
     </div>
   </section>
+  </div>
+
+  <div id="tab-pm" class="tabpane" hidden>
+  <section class="station">
+    <div class="st-head">
+      <span class="st-no">PM</span><h2>PM Proceed Check</h2>
+      <p>Upload a PM Short Collated file. Every brand row gets a Comments value of Proceed, Don't proceed or Check, worked out from the order quantity, the carton and foil shortage and the Foil Order Chart. You download the same file with the Comments column added.</p>
+    </div>
+    <div class="st-body">
+      <div class="drops">
+        <label class="drop" id="dropPM"><input type="file" id="filePM" accept=".xlsx"><span class="lbl">PM Short Collated (.xlsx)</span><span class="fname">Choose or drop file</span><span class="meta">Sheets: Carton Short, Foil Short, Both Short, Other PM Short</span></label>
+      </div>
+      <div id="pmR" hidden>
+        <div class="stats" id="pmStats"></div>
+        <div class="cap" id="pmChecks" style="margin-top:12px;line-height:2"></div>
+        <div class="row" style="margin-top:12px">
+          <button id="pmDl">Download marked file</button>
+          <span class="note" id="pmNote"></span>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <div class="seg" id="pmSeg" role="group" aria-label="Verdict">
+            <button class="segb on" data-v="all">All</button><button class="segb" data-v="P">Proceed</button><button class="segb" data-v="D">Don't proceed</button><button class="segb" data-v="C">Check</button>
+          </div>
+          <input type="search" id="pmQ" placeholder="Search brand or work order">
+        </div>
+        <div class="row listhead" style="margin-top:12px"><span class="cap" id="pmCap"></span></div>
+        <div class="tablebox" style="margin-top:8px"><table id="pmT"></table></div>
+        <p class="note" style="margin:8px 0 0">Proceed when available PM meets the minimum for the order: 300 → 200, 500 → 400, 1000 → 800, 1500 → 1200, 2000 → 1500 (in between is interpolated; below 300 is two-thirds; above 2000 is 75%). The Why column is shown here only; the file gets just the Comments value.</p>
+      </div>
+    </div>
+  </section>
+  </div>
 </div>
 
+<nav class="tabbar" id="tabbar" role="tablist" aria-label="Sheets">
+  <button class="tab on" id="tabbtn-desk" data-tab="desk" role="tab" aria-selected="true">Batch Clearance Desk</button>
+  <button class="tab" id="tabbtn-pm" data-tab="pm" role="tab" aria-selected="false">PM Proceed Check</button>
+</nav>
 <script>
 "use strict";
 /* ---------- state ---------- */
@@ -1100,6 +1143,184 @@ $("askBtn").onclick = () => ask($("askBox").value);
 $("stopBtn").onclick = () => ctl?.abort();
 $("askBox").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); ask($("askBox").value); } });
 $("chips").addEventListener("click", e => { const b = e.target.closest("button[data-q]"); if (b && !$("askBox").disabled) ask(b.dataset.q); });
+
+
+/* ================= Tab 2: PM Proceed Check ================= */
+// Foil Order Chart (Bajaj Graphics): [type, foil size, pack type, kg, for this many tablets]
+const PM_CHART = [["Strip","LD-180","VLDS",32,100000],["Strip","LD-175","LDS",28,100000],["Strip","LD-160","LDS",30,100000],["Strip","LD-130","LDS+CAP SIZE 0",24,100000],["Strip","LD-140 (CHODI STRIP)","CAP SIZE 2",20,100000],["Strip","LD-135","CETRIZINE",14.4,100000],["Strip","LD-120","ORENZ",10,50000],["Strip","LD-110 (LONG STRIP)","CAP SIZE 2",23,100000],["Strip","LD-158","5 TAB",22,100000],["Strip","180MM","OFLOXA ROUND",16,100000],["Strip","LD-150","CAP SIZE '1'",25,100000],["Alu","92","ALL P.S",6.2,30000],["Alu","225 (CAPSIZE 1, 2)","LDS+DS+SDS",4.1,50000],["Alu","(BASE FOIL) 225","LDS+DS+SDS",12.3,50000],["Alu","185","VLDS+CAP SIZE 0",5.4,50000],["Alu","205 (DS SQUARE POCKET)","OFLOXA ROUND + HEART SHAPE",3,50000],["Alu","175","CETRIZINE+ BIG CETRIZINE",2.4,50000],["Alu","211","CETRIZINE SQUARE (PERFORATION) (15 TABS+10 TABS)",3.6,50000],["Alu","223","OFLOXA ROUND SQUARE",3.4,50000],["Alu","206","SDS (15 TABS)",12.4,100000],["Alu","188","ORENZ SIZE (15 TAB)",5.9,50000],["Alu","BASE FOIL (225)","LDS+DS+SDS",12.8,50000],["Alu","225 (CURVE DESIGN)","LDS+DS+SDS",3.5,50000],["Alu","167","VLDS / LDS (10X15)",11.5,100000],["Alu","214 (FORM 210)","BIG DIAMOND",4,50000],["Alu","226 (IN CRM 200)","OFLOXA ROUND (15 tab)",3.8,50000],["Alu","185MM","CETRIZINE (15 tab)",3.6,50000],["Sachet","110","1 GM",100,100000],["Sachet","140","5 GM",175,100000],["Sachet","160","10 GM",215,100000],["Sachet","160","8 GM",215,100000],["Sachet","160","15 GM",222,100000],["Blister","150","CETRIZINE + BIG CETRIZINE",1.2,30000],["Blister","170","OFLOXA ROUND+HEART SHAPE",2.4,50000],["Blister","180","DIMOND",3,50000],["Blister","180","AZITHRO 6 TAB+4 TAB+5 LDS TAB 6",3.8,50000],["Blister","150","DS (3 TRACK)",4.3,50000],["Blister","200","PREGNANT WOMEN SIZE",4.2,30000],["Blister","200","PARA ROUND",5.1,100000],["Blister","170","LDS(15TAB+10TAB)+CAP 0 SIZE) (4 CAP)",4.9,100000],["Blister","170","DS+ CAP SIZE 1 (10X10)",1.3,30000],["Blister","150","SDS + DS(3 TABS)",4.3,50000],["Blister","150","SDS (10X10)",2.8,30000],["Blister","150","OFLOXA ROUND (7 TAB)",5,100000],["Blister","150","SDS (7 TAB)",6.5,100000],["Blister","166","DS+SDS (5 TABS)",3,30000],["Blister","205","SDS SQUARE POCKET (10 TABS)",5.2,50000],["Blister","205","FISH SIZE (10 TABS)+ cotrizine(10x10)",2.8,30000],["Blister","119","DS+SDS (NEW MAGIC BLISTER)",8,100000],["Blister","119 (BASE FOIL)","DS+SDS (NEW MAGIC BLISTER)",36,100000],["Blister","195","SDS (3 COBIT-P) (20X10)",8.6,100000],["Blister","160","SDS (15 TABS)",6,100000],["Blister","170","LDS (7 TAB)",8,100000],["Blister","186","CETRIZINE SIZE 10X20",3,100000],["Blister","148 (175)","CAP SIZE 2 (10+10)",5.7,100000],["Pouch","245","255 MM (STRIP)",73,100000],["Pouch","185","223 MM (ALU)",41,100000],["Pouch","205","225 MM (ALU)",50,100000],["Pouch","170","120MM (STRIP)",23,50000],["Pouch","145","245MM (ALU)",33,100000],["Pouch","210 BIG DIMOND","225 (CURVE DESIGN) (ALU)",52,100000],["Pouch","185MM","211MM (ALU)",12,30000]];
+const PMV = (() => {
+  const TIERS = [[300,200],[500,400],[1000,800],[1500,1200],[2000,1500]];
+  const thr = q => { // minimum available (in outer cartons) to proceed
+    if (q < 300) return q * 2 / 3;
+    if (q > 2000) return q * 0.75;
+    for (let i = 0; i < TIERS.length - 1; i++){ const [a,b] = TIERS[i], [c,d] = TIERS[i+1]; if (q >= a && q <= c) return b + (d - b) * (q - a) / (c - a); }
+    return q;
+  };
+  const lines = s => String(s ?? "").split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const qtys = s => lines(s).map(l => { const m = l.match(/([\d.]+)\s*([A-Za-z]*)/); return m ? { n: parseFloat(m[1]), u: (m[2] || "").toUpperCase() } : { n: 0, u: "" }; });
+  const isShipper = n => /^C\.?\s*BOX\s*5\s*PLY\s*TAB-10X6/i.test(String(n).trim());
+  const worst = vs => vs.includes("D") ? "D" : (vs.includes("C") ? "C" : "P");
+  const r1 = n => Math.round(n * 10) / 10;
+  const pass = (avail, q) => avail >= thr(q) - 1e-9;
+
+  function carton(brand, q, names, shorts){
+    const N = lines(names), Q = qtys(shorts), all = (brand + " " + N.join(" ")).toUpperCase(), out = [];
+    const sample = /SAMPLE|\bP\.?S\b/.test(brand.toUpperCase());
+    N.forEach((name, i) => {
+      const sh = Q[i]?.n ?? 0, U = name.toUpperCase();
+      const inner = /[I1]NNER/.test(U) || /CARTON INNER\s*$/.test(U);
+      if (!inner){ const a = q - sh; out.push({ v: pass(a, q) ? "P" : "D", why: `Carton: ${r1(a)} of ${q} available, need ${r1(thr(q))}` }); return; }
+      // inner cartons per outer: 10 for 10X1X packs; unknown (1 or 10) for samples and packs that don't say
+      const ks = !sample && /10\s*X\s*1\s*X/.test(all) ? [10] : [1, 10];
+      const vs = [...new Set(ks.map(k => pass(q - sh / k, q) ? "P" : "D"))];
+      out.push(vs.length > 1 ? { v: "C", why: `Inner carton: ${sh} short, verdict depends on 1 or 10 inners per outer` }
+        : { v: vs[0], why: `Inner carton: ${r1(q - sh / ks[ks.length-1])} of ${q} outers covered, need ${r1(thr(q))}` });
+    });
+    return out;
+  }
+  function chartRows(foilName, cartonNames){
+    const N = String(foilName).toUpperCase().split(" - ").pop();
+    const w = (N.match(/(\d{2,3})\s*MM/) || [])[1];
+    let rows;
+    if (/BASE/.test(N)) rows = PM_CHART.filter(c => /BASE FOIL/i.test(c[1]));
+    else if (!w) rows = [];
+    else if (/POUCH/.test(N)) rows = PM_CHART.filter(c => c[0] === "Pouch" && new RegExp("^\\s*" + w).test(c[1]));
+    else if (/LD/.test(N)) rows = PM_CHART.filter(c => c[0] === "Strip" && new RegExp("LD-" + w + "\\b").test(c[1]));
+    else rows = PM_CHART.filter(c => ["Alu","Blister","Strip"].includes(c[0]) && !/BASE/i.test(c[1]) && !/^LD/i.test(c[1]) && new RegExp("^\\(?\\s*" + w + "\\b").test(c[1].replace(/MM/i, " ")));
+    // narrow by pack type from the carton name, when it clearly names one
+    const C = String(cartonNames || "").toUpperCase().replace(/DIAMOND/g, "DIMOND");
+    if (C && rows.length > 1){
+      const typ = /BLISTER/.test(C) ? "Blister" : /\bALU\b/.test(C) ? "Alu" : null;
+      if (typ && rows.some(c => c[0] === typ)) rows = rows.filter(c => c[0] === typ);
+      for (const k of ["CETRIZINE","OFLOXA","CURVE","AZITHRO","HEART","FISH","PARA","ORENZ","ENZYME","DIMOND"]){
+        if (!C.includes(k)) continue;
+        const m = rows.filter(c => (c[2] + " " + c[1]).toUpperCase().replace(/DIAMOND/g, "DIMOND").includes(k));
+        if (m.length) rows = m;
+      }
+    }
+    return rows;
+  }
+  function foil(brand, q, names, shorts, cartonNames){
+    const N = lines(names), Q = qtys(shorts), s = (brand + " " + (cartonNames || "")).toUpperCase(), out = [];
+    const tabs = q * (/10\s*X\s*15/.test(s) ? 150 : /3\s*X\s*10/.test(s) ? 30 : 100);
+    N.forEach((name, i) => {
+      let sh = Q[i]?.n ?? 0; if (/^G/.test(Q[i]?.u || "")) sh /= 1000;
+      const rows = chartRows(name, cartonNames);
+      if (!rows.length){ out.push({ v: "C", why: `Foil: no chart row for ${name.split(" - ").pop()}` }); return; }
+      const res = rows.map(c => { const req = c[3] / c[4] * tabs; return { req, ok: pass(q * (req - sh) / req, q) }; });
+      const vs = [...new Set(res.map(x => x.ok ? "P" : "D"))];
+      out.push(vs.length > 1 ? { v: "C", why: `Foil: ${rows.length} chart rows match and disagree (need ${res.map(x => r1(x.req)).join(" / ")} kg, ${sh} kg short)` }
+        : { v: vs[0], why: `Foil: need ${r1(res[0].req)} kg, ${sh} kg short` });
+    });
+    return out;
+  }
+  function other(text, splitter){
+    const items = String(text ?? "").split(splitter).map(x => x.trim()).filter(Boolean);
+    const bad = items.filter(x => !isShipper(x));
+    return bad.length ? [{ v: "D", why: `Other PM short: ${bad[0].replace(/\s*\(.*\)$/, "")}` }] : (items.length ? [{ v: "P", why: "Only the shipper box is short" }] : []);
+  }
+  return { thr, carton, foil, other, worst, lines };
+})();
+const VERDICT = { P: "Proceed", D: "Don't proceed", C: "Check" };
+const PM = { wb: null, name: "", rows: [], filter: "all" };
+
+async function readPMShort(file){
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await file.arrayBuffer());
+  const rows = [];
+  const text = c => String(c.text ?? "").trim();
+  wb.eachSheet(ws => {
+    let h = 0;
+    for (let r = 1; r <= Math.min(ws.rowCount, 12) && !h; r++) ws.getRow(r).eachCell(c => { if (/^brand(\s*\(|$)/i.test(text(c))) h = r; });
+    if (!h) return;
+    const col = {}; let last = 0;
+    ws.getRow(h).eachCell((c, i) => { const t = text(c).toLowerCase(); if (t){ col[t] = i; last = Math.max(last, i); } });
+    const find = (...keys) => { for (const k of Object.keys(col)) if (keys.every(x => k.includes(x))) return col[k]; return 0; };
+    const cBrand = find("brand"), cQty = find("wrkord", "qty"), cWO = find("wrkord", "no");
+    const cCN = find("carton", "name"), cCQ = find("carton", "qty"), cFN = find("foil", "name"), cFQ = find("foil", "qty");
+    const cOther = find("other pm"), cPN = find("pm item name"), cPQ = find("pm shortage");
+    const cComment = col["comments"] || last + 1;
+    ws._pm = { h, cComment, last: col["comments"] ? last : last + 1, styleFrom: col["comments"] ? cComment : last };
+    for (let r = h + 1; r <= ws.rowCount; r++){
+      const row = ws.getRow(r), brand = cBrand ? text(row.getCell(cBrand)) : "";
+      if (!brand) continue;
+      const q = cQty ? (Number(row.getCell(cQty).value) || parseFloat(text(row.getCell(cQty))) || 0) : 0;
+      const g = i => i ? text(row.getCell(i)) : "";
+      const parts = [];
+      if (g(cCN)) parts.push(...PMV.carton(brand, q, g(cCN), g(cCQ)));
+      if (g(cFN)) parts.push(...PMV.foil(brand, q, g(cFN), g(cFQ), g(cCN)));
+      if (g(cOther)) parts.push(...PMV.other(g(cOther), /;|\r?\n/));
+      if (g(cPN)) parts.push(...PMV.other(PMV.lines(g(cPN)).join("\n"), /\r?\n/));
+      const own = parts.length ? PMV.worst(parts.map(p => p.v)) : "C";
+      const lead = parts.find(p => p.v === own);
+      rows.push({ ws, r, sheet: ws.name, brand, wo: g(cWO), q, own, why: parts.length ? lead.why : "No short item found on this row",
+        carton: g(cCQ).replace(/\r?\n/g, ", "), foil: g(cFQ).replace(/\r?\n/g, ", "), otherPM: (g(cOther) || g(cPN)).replace(/\r?\n/g, ", ") });
+    }
+  });
+  if (!rows.length) throw new Error("No brand rows found. Upload a PM Short Collated file (header on row 4 with a Brand column).");
+  // one verdict per brand across every sheet: Don't proceed beats Check beats Proceed
+  const byBrand = new Map();
+  for (const x of rows){ const k = norm(x.brand); byBrand.set(k, PMV.worst([byBrand.get(k) || "P", x.own])); }
+  for (const x of rows){ x.v = byBrand.get(norm(x.brand)); if (x.v !== x.own) x.why = `Same brand is "${VERDICT[x.v]}" on another sheet`; }
+  // write the Comments column
+  wb.eachSheet(ws => {
+    const m = ws._pm; if (!m) return;
+    const hc = ws.getRow(m.h).getCell(m.cComment), src = ws.getRow(m.h).getCell(m.styleFrom);
+    hc.value = "Comments"; if (hc !== src) hc.style = JSON.parse(JSON.stringify(src.style));
+    if (m.cComment !== m.styleFrom) ws.getColumn(m.cComment).width = 16;
+    let lastRow = m.h;
+    for (const x of rows){ if (x.ws !== ws) continue;
+      const c = ws.getRow(x.r).getCell(m.cComment), s = ws.getRow(x.r).getCell(m.styleFrom);
+      c.value = VERDICT[x.v]; if (c !== s) c.style = JSON.parse(JSON.stringify(s.style));
+      lastRow = Math.max(lastRow, x.r); }
+    if (ws.autoFilter) ws.autoFilter = { from: { row: m.h, column: 1 }, to: { row: lastRow, column: m.cComment } };
+    delete ws._pm;
+  });
+  return { wb, rows, brands: byBrand };
+}
+function drawPM(){
+  const brands = PM.brands, count = v => [...brands.values()].filter(x => x === v).length;
+  $("pmStats").innerHTML = stat(brands.size, "Brands") + stat(count("P"), "Proceed", true) + stat(count("D"), "Don't proceed") + stat(count("C"), "Check");
+  const checks = [...new Set(PM.rows.filter(x => x.v === "C").map(x => x.brand))].sort();
+  $("pmChecks").innerHTML = checks.length ? `<b>Check these brands (${checks.length}):</b> ` + checks.map(b => `<span class="pill warn">${esc(b)}</span>`).join(" ") : `<span class="note">No brand needs a manual check.</span>`;
+  document.querySelectorAll("#pmSeg .segb").forEach(b => b.classList.toggle("on", b.dataset.v === PM.filter));
+  const q = norm($("pmQ").value);
+  const list = PM.rows.filter(x => (PM.filter === "all" || x.v === PM.filter) && (!q || norm(x.brand).includes(q) || String(x.wo).includes($("pmQ").value.trim())));
+  const pill = v => `<span class="pill ${v === "P" ? "yes" : v === "D" ? "no" : "warn"}">${VERDICT[v]}</span>`;
+  $("pmCap").innerHTML = `<b>${list.length} rows</b> · ${PM.filter === "all" ? "all verdicts" : VERDICT[PM.filter]}`;
+  $("pmT").innerHTML = list.length ? `<thead><tr><th>Sheet</th><th>Wrkord. No.</th><th>Brand</th><th class="num">Wrkord. Qty</th><th>Carton short</th><th>Foil short</th><th>Other PM</th><th>Comments</th><th>Why</th></tr></thead><tbody>` +
+    list.slice(0, 600).map(x => `<tr><td>${esc(x.sheet)}</td><td class="num">${esc(x.wo)}</td><td class="prod">${esc(x.brand)}</td><td class="num">${fmtN(x.q)}</td><td>${esc(x.carton)}</td><td>${esc(x.foil)}</td><td class="shorts">${esc(x.otherPM)}</td><td>${pill(x.v)}</td><td class="shorts">${esc(x.why)}</td></tr>`).join("") + `</tbody>`
+    : `<tr><td class="empty">No rows match.</td></tr>`;
+}
+async function handlePM(file){
+  if (!file) return;
+  setDrop("dropPM", null, file.name, "Reading…"); await tick();
+  try {
+    const res = await readPMShort(file);
+    Object.assign(PM, res, { name: file.name, filter: "all" });
+    setDrop("dropPM", "loaded", file.name, `${res.rows.length} rows · ${res.brands.size} brands`);
+    $("pmR").hidden = false; $("pmNote").textContent = ""; drawPM();
+  } catch (e){ console.error(e); setDrop("dropPM", "err", file.name, e.message || "Couldn't read this file."); $("pmR").hidden = true; }
+}
+$("filePM").addEventListener("change", e => { handlePM(e.target.files[0]); e.target.value = ""; });
+{ const d = $("dropPM");
+  d.addEventListener("dragover", e => { e.preventDefault(); d.classList.add("over"); });
+  d.addEventListener("dragleave", () => d.classList.remove("over"));
+  d.addEventListener("drop", e => { e.preventDefault(); d.classList.remove("over"); handlePM(e.dataTransfer.files[0]); }); }
+$("pmSeg").addEventListener("click", e => { const b = e.target.closest(".segb"); if (b){ PM.filter = b.dataset.v; drawPM(); } });
+$("pmQ").addEventListener("input", drawPM);
+$("pmDl").onclick = () => offer($("pmDl"), $("pmNote"), PM.name.replace(/\.xls[xm]?$/i, "") + ".xlsx", null, [], "",
+  async () => ({ blob: new Blob([await PM.wb.xlsx.writeBuffer()]), detailCount: 0 }));
+
+/* ---------- sheet-style tabs ---------- */
+function showTab(id){
+  for (const t of ["desk", "pm"]){ $("tab-" + t).hidden = t !== id; $("tabbtn-" + t).classList.toggle("on", t === id); $("tabbtn-" + t).setAttribute("aria-selected", t === id); }
+  document.querySelector(".flow").hidden = id !== "desk";
+  try { history.replaceState(null, "", id === "pm" ? "#pm-proceed" : "#desk"); } catch {}
+  window.scrollTo(0, 0);
+}
+$("tabbar").addEventListener("click", e => { const b = e.target.closest(".tab"); if (b) showTab(b.dataset.tab); });
+if (location.hash === "#pm-proceed") showTab("pm");
 
 /* ---------- capabilities ---------- */
 (async () => {
